@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>選択的注意・反応ゲーム v2</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#161616;color:#e6e6e6;font:16px/1.6 "Hiragino Sans","Yu Gothic",Meiryo,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.scr{position:fixed;inset:0;overflow:auto;padding:4vmin 6vmin;display:none}
+h1{font-size:1.4rem;margin:0 0 1rem}h2{font-size:1rem;margin:1.4rem 0 .4rem;color:#ffc107}
+section{max-width:46rem}label{display:inline-block;margin:.25rem 1rem .25rem 0}
+input,select,button{font:inherit;font-size:1.15rem;padding:.4rem .7rem;border-radius:6px;border:1px solid #555;background:#262626;color:#e6e6e6}
+button{cursor:pointer;background:#333}button.p{background:#28a745;border-color:#28a745;color:#fff;font-weight:700}
+table{border-collapse:collapse;margin:.5rem auto}td,th{border:1px solid #555;padding:.3rem .9rem;text-align:center}th{background:#222}
+pre{white-space:pre-wrap;font-size:.85rem;color:#aaa}
+#ov{text-align:center;padding-top:10vh;background:#0b0b0b}.big{font-size:22vmin}
+.hb{margin-top:1.5rem;font-size:.9rem;opacity:.85}.err{color:#ff8a80}
+#g{position:fixed;inset:0;display:none;background:#161616;touch-action:none}
+#tm{position:absolute;top:2.5vmin;right:3.5vmin;font-size:5vmin;color:#8f8f8f;font-variant-numeric:tabular-nums}
+#cx{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:56px;color:rgba(255,255,255,.25);pointer-events:none}
+.sp{position:absolute;display:none;background:#ff4d4d}.sp.c{border-radius:50%}
+</style></head><body>
+<div id="adm" class="scr" style="display:block;text-align:center;padding-top:12vh">
+<h1>選択的注意・反応ゲーム</h1>
+<p style="color:#9a9a9a">学年・組・出席番号を選んで「開始」を押してください</p>
+<div style="font-size:1.3rem;margin:1.5rem 0"><select id="gr"></select>年　<select id="cl"></select>組　<select id="nu"></select>番</div>
+<button class="p" id="go" style="font-size:1.4rem;padding:.7rem 3rem">開始</button><div id="am" class="err" style="margin-top:1rem"></div>
+</div>
+<div id="ov" class="scr"></div>
+<div id="g"><div id="cx">＋</div><div id="tm"></div><div id="s0" class="sp"></div><div id="s1" class="sp"></div></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),K='pge_v3',ORD=['ABC','BCA','CAB','ACB','BAC','CBA'];
+/* =========================================================
+   難易度設定：実験条件を変更するときは、基本的にここだけ編集
+   ・displayStartMs / displayEndMs：図形の表示時間（小さいほど難しい）
+   ・blankMs：図形が消えてから次が出るまでの時間（短いほど難しい）
+   ・shapeSizeRatio：図形の大きさ（小さいほど難しい）
+   ・gameDurationMs：本試行の長さ
+   ========================================================= */
+const DIFFICULTY = {
+  gameDurationMs: 60000,   // 本試行の時間（ms）
+  displayStartMs: 900,     // 開始時の図形表示時間（ms）
+  displayEndMs: 350,       // 終了時の図形表示時間（ms）
+  blankMs: 200,            // 図形が消えてから次の図形が出るまで（ms）
+  shapeSizeRatio: 0.13,    // 図形サイズ：画面の短辺に対する割合
+  practiceDurationMs: 9000, // 練習試行の時間（ms）
+  practiceDisplayMs: 900,   // 練習時の図形表示時間（ms）
+  practiceBlankMs: 200      // 練習時の空白時間（ms）
+};
+const RAMP={a:DIFFICULTY.displayStartMs,b:DIFFICULTY.displayEndMs,g:DIFFICULTY.blankMs};
+const RP=`${RAMP.a}-${RAMP.b}-${RAMP.g}`;
+const sched=(T,R)=>{const s=[];let t=0;for(;;){const p=Math.min(1,Math.floor(t/1000)/60),l=Math.round(R.a-(R.a-R.b)*p);if(t+l>T)break;s.push({t,l});t+=l+R.g}return s};
+const SCM=sched(DIFFICULTY.gameDurationMs,RAMP),SCP=sched(DIFFICULTY.practiceDurationMs,{a:DIFFICULTY.practiceDisplayMs,b:DIFFICULTY.practiceDisplayMs,g:DIFFICULTY.practiceBlankMs});
+/* ---------- 刺激パターン（固定シード・3セットは構成が同一） ---------- */
+const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+/* code: 3=丸丸 2=丸四角 1=四角丸 0=四角四角（左,右）。序盤/中盤/終盤ごとに構成を揃える */
+function mkSet(seed,N){const r=rng(seed),k=Math.floor(N/3),bs=[k,k,N-2*k];
+ for(;;){let L=[];bs.forEach(n=>{const a=Math.round(.48*n),b=Math.round(.22*n),c=Math.round(.18*n),blk=[].concat(Array(a).fill(3),Array(b).fill(2),Array(c).fill(1),Array(n-a-b-c).fill(0));
+  for(let i=n-1;i>0;i--){const j=r()*(i+1)|0;[blk[i],blk[j]]=[blk[j],blk[i]]}L=L.concat(blk)});
+  let run=1,ok=1;for(let i=1;i<N;i++){run=L[i]===L[i-1]?run+1:1;if(run>(L[i]===3?4:2))ok=0}
+  if(!ok)continue;let pl=[.2,.5],pr=[.7,.5];
+  return L.map(c=>{let lx,ly,rx,ry;do{lx=.15+.21*r();ly=.25+.6*r()}while(Math.hypot(lx-pl[0],ly-pl[1])<.2);do{rx=.6+.25*r();ry=.25+.6*r()}while(Math.hypot(rx-pr[0],ry-pr[1])<.2);pl=[lx,ly];pr=[rx,ry];
+   return{c,lx:+lx.toFixed(3),ly:+ly.toFixed(3),rx:+rx.toFixed(3),ry:+ry.toFixed(3)}})}}
+const PAT={A:mkSet(101,SCM.length),B:mkSet(202,SCM.length),C:mkSet(303,SCM.length),P:mkSet(9,SCP.length)};
+/* ---------- 保存 ---------- */
+const init=()=>({p:{},act:null});
+let D;try{D=JSON.parse(localStorage.getItem(K))||init()}catch(e){D=init()}
+function save(){try{const s=JSON.stringify(D);localStorage.setItem(K,s);return localStorage.getItem(K)===s}catch(e){return false}}
+const hs=s=>{let a=0xdeadbeef,b=0x41c6ce57;for(let i=0,c;i<s.length;i++){c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^a>>>16,2246822507)^Math.imul(b^b>>>13,3266489909);b=Math.imul(b^b>>>16,2246822507)^Math.imul(a^a>>>13,3266489909);return(4294967296*(2097151&b)+(a>>>0)).toString(16)};
+/* ---------- 指標 ---------- */
+const cdf=x=>{const s=x<0?-1:1;x=Math.abs(x)/Math.SQRT2;const t=1/(1+.3275911*x);return .5*(1+s*(1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x)))};
+const zq=p=>{let a=-8,b=8;for(let i=0;i<60;i++){const m=(a+b)/2;cdf(m)<p?a=m:b=m}return(a+b)/2};
+/* st行: [ペア番号,位置(0左/1右),種類(1丸/0四角),x,y,開始ms,終了ms,反応0/1,RT,タップx,タップy,図形上タップ数,空白タップ数(左行のみ)] */
+function calc(st){let H=0,M=0,F=0,C=0,B=0,rt=[],ph=[0,0,0];const m=Math.floor(st.length/6);
+ st.forEach(s=>{B+=s[12];if(s[2]){if(s[7]){H++;rt.push(s[8])}else M++}else s[7]?F++:C++;if(s[2]?s[7]:!s[7])ph[s[0]<=m?0:s[0]<=2*m?1:2]++});
+ rt.sort((a,b)=>a-b);const zh=zq((H+.5)/(H+M+1)),zf=zq((F+.5)/(F+C+1));
+ return{H,M,F,C,B,sc:H+C,N:st.length,acc:(H+C)/st.length,mean:rt.length?rt.reduce((a,b)=>a+b)/rt.length:null,med:rt.length?(rt[rt.length-1>>1]+rt[rt.length>>1])/2:null,d:zh-zf,c:-(zh+zf)/2,ph}}
+const jd=s=>s[2]?(s[7]?'成功':'見逃し'):(s[7]?'誤反応':'正しい見送り');
+/* ---------- 画面 ---------- */
+const FS=!!document.documentElement.requestFullscreen;
+let cur=null;
+function ov(html,acts){const o=$('ov');o.innerHTML=html;o.style.display='block';$('adm').style.display='none';for(const k in acts)if($(k))$(k).onclick=acts[k]}
+const done=pid=>D.p[pid].tr.filter(x=>x.v).length;
+function wait(msg){const n=done(cur)+1,f=n===1;
+ ov(`<div style="font-size:1.6rem">${f?'ルール':'しばらくお待ちください'}</div><p style="color:#9a9a9a;line-height:1.9">${f?'中央の「＋」から目を離さずにプレイしてください。<br><span style="color:#ff4d4d">赤丸</span>は素早くタップ／<span style="color:#ff4d4d">赤四角</span>は押さない<br>プレイは全部で3回です。端末は横向きにしてください。':`${n-1}回目が終わりました。指示に従い、準備ができたら下のボタンを押してください。`}</p><div id="wm" class="err">${msg||''}</div>
+ <div class="hb"><button class="p" id="b1" style="font-size:1.4rem;padding:.7rem 2.5rem">${n}回目を開始</button></div>`,{b1:()=>begin(n)})}
+async function begin(n){
+ if(innerHeight>innerWidth){wait('端末を横向きにしてください。');return}
+ if(FS){try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  if(!document.fullscreenElement){wait('全画面表示に失敗しました。もう一度ボタンを押してください。');return}}
+ let c=3;const tick=()=>{if(FS&&!document.fullscreenElement){wait('全画面が解除されました。');return}
+  if(c>0){ov(`<div class="big">${c--}</div>`,{});setTimeout(tick,1000)}else run(n)};tick()}
+/* ---------- 試行の実行（出現時刻は事前計算・描画はrAF） ---------- */
+function run(n){
+ const P=n==='P',pt=D.p[cur],sid=P?'P':pt.o[n-1],pat=PAT[sid],SC=P?SCP:SCM,N=SC.length,T=P?DIFFICULTY.practiceDurationMs:DIFFICULTY.gameDurationMs,W=innerWidth,H=innerHeight,sz=Math.min(W,H)*DIFFICULTY.shapeSizeRatio,E=[$('s0'),$('s1')];
+ const pr=SC.map((s,k)=>({on:null,off:null,bl:0,s:[0,1].map(d=>({t:d?pat[k].c&1:(pat[k].c>>1)&1,x:d?pat[k].rx:pat[k].lx,y:d?pat[k].ry:pat[k].ly,r:0,rt:null,tx:null,ty:null,tp:0}))}));
+ let t0=null,idx=-1,shown=false,skip=false,fin=false,raf=0;const iso=new Date().toISOString();
+ if(!P){D.act={pid:cur,n,iso};save()}
+ E.forEach(e=>{e.style.width=e.style.height=sz+'px'});$('ov').style.display='none';$('g').style.display='block';$('tm').textContent=Math.ceil(T/1000);
+ const hide=ts=>{E.forEach(e=>e.style.display='none');shown=false;pr[idx].off=ts};
+ const show=(k,ts)=>{pr[k].s.forEach((q,d)=>{const e=E[d];e.className='sp'+(q.t?' c':'');e.style.left=q.x*W-sz/2+'px';e.style.top=q.y*H-sz/2+'px';e.style.display='block'});pr[k].on=ts;shown=true};
+ function frame(ts){if(fin)return;if(t0===null)t0=ts;const el=ts-t0;$('tm').textContent=Math.max(0,Math.ceil((T-el)/1000));
+  if(el>=T){if(shown)hide(ts);end('');return}
+  if(shown&&el>=SC[idx].t+SC[idx].l)hide(ts);
+  let adv=0;while(idx+1<N&&el>=SC[idx+1].t){if(shown)hide(ts);idx++;adv++}
+  if(adv>1)skip=true;if(adv)show(idx,ts);
+  raf=requestAnimationFrame(frame)}
+ function tap(e){if(fin||idx<0)return;const t=e.timeStamp,c=t>=pr[idx].on?idx:idx-1;if(c<0)return;const p=pr[c];
+  const vis=t>=p.on&&(p.off===null||t<p.off);let hit=0;
+  if(vis)p.s.forEach((q,d)=>{const dx=e.clientX-q.x*W,dy=e.clientY-q.y*H,m=sz/2*1.15;if(E[d].style.display!=='none'&&(q.t?Math.hypot(dx,dy)<=m:Math.max(Math.abs(dx),Math.abs(dy))<=m)){hit=1;q.tp++;if(!q.r){q.r=1;q.rt=t-p.on;q.tx=e.clientX/W;q.ty=e.clientY/H}E[d].style.display='none'}});
+  if(!hit)p.bl++}
+ const fsx=()=>{if(FS&&!document.fullscreenElement)end('全画面解除')},vis=()=>{if(document.hidden)end('画面非表示')};
+ function end(why){if(fin)return;fin=true;cancelAnimationFrame(raf);
+  $('g').removeEventListener('pointerdown',tap);document.removeEventListener('fullscreenchange',fsx);document.removeEventListener('visibilitychange',vis);
+  E.forEach(e=>e.style.display='none');$('g').style.display='none';
+  if(P){wait('');return}
+  const rows=[];pr.forEach((p,k)=>{if(p.on!==null)p.s.forEach((q,d)=>rows.push([k+1,d,q.t,q.x,q.y,+(p.on-t0).toFixed(1),p.off===null?null:+(p.off-t0).toFixed(1),q.r,q.rt===null?null:+q.rt.toFixed(1),q.tx===null?null:+q.tx.toFixed(3),q.ty===null?null:+q.ty.toFixed(3),q.tp,d?0:p.bl]))});
+  if(!why&&(skip||rows.length!==2*N))why=skip?'フレーム欠落':'刺激欠落';
+  const rec={n,s:sid,at:pt.tr.filter(x=>x.n===n).length+1,v:why?0:1,why,iso,rp:RP,fs:FS?1:0,sw:W,sh:H,st:rows};
+  rec.h=hs((pt.tr.length?pt.tr[pt.tr.length-1].h:'')+JSON.stringify(rec));pt.tr.push(rec);D.act=null;const ok=save();
+  if(why)wait('中断されました。もう一度同じ回をやり直してください。');
+  else if(n<3)wait(ok?'':'データの保存に失敗しました。最後に必ずCSVをダウンロードしてください。');
+  else results(ok)}
+ document.addEventListener('fullscreenchange',fsx);document.addEventListener('visibilitychange',vis);$('g').addEventListener('pointerdown',tap);raf=requestAnimationFrame(frame)}
+function results(ok){const T=D.p[cur].tr.filter(x=>x.v).sort((a,b)=>a.n-b.n).map(r=>calc(r.st)),row=(l,g)=>`<tr><th>${l}</th>${T.map(t=>`<td>${g(t)}</td>`).join('')}</tr>`;
+ ov(`<h1>おつかれさまでした</h1><table><tr><th></th><th>1回目</th><th>2回目</th><th>3回目</th></tr>`+row(`スコア（満点${T[0].N}）`,t=>t.sc)+row('成功数',t=>t.H)+row('ミス数',t=>t.M+t.F)+`</table><p style="color:#9a9a9a;font-size:.9rem">ミス数＝押し忘れ＋押し間違い</p>
+ <p>下のボタンで今回の実験データをCSVとして保存できます。</p><button class="p" id="bc" style="font-size:1.3rem;padding:.7rem 2.5rem">CSVをダウンロード</button><p class="${ok?'':'err'}">${ok?'':'データの保存に失敗しました。必ずCSVをダウンロードしてください。'}</p><div class="hb"><button id="br">同じ参加者でもう一度実施</button> <button id="ba">参加者選択へ戻る</button></div>`,{bc:exportCsv,br:()=>newSession(),ba:()=>{cur=null;$('ov').style.display='none';$('adm').style.display='block'}})}
+/* ---------- CSV ---------- */
+const q=v=>{v=v==null?'':String(v);return/[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v},fx=(x,d)=>x==null?'':x.toFixed(d);
+function csv(id){const p=D.p[id],A=[['参加者ID','実施回','年','組','出席番号','系列順','試行番号','系列','試行有効','無効理由','全画面','画面幅','画面高','速度設定(開始-終了-空白ms)','試行開始(ISO)',
+ '表示回数','表示開始ms(試行開始基準)','表示時間ms','空白タップ数(表示回数単位)','左図形','左タップ(1/0)','左反応時間ms','左タップx','左タップy','左判定','右図形','右タップ(1/0)','右反応時間ms','右タップx','右タップy','右判定',
+ 'ゲームスコア','満点','正確率','成功数','見逃し数','誤反応数','正しい見送り数','空白タップ総数','平均反応時間ms','中央値反応時間ms','dprime','c','序盤スコア','中盤スコア','終盤スコア','ハッシュ']];
+ p.tr.forEach(r=>{const c=r.v?calc(r.st):null,base=[p.pid||id,p.runNo||1,p.gr,p.cl,p.nu,p.o,r.n,r.s,r.v,r.why,r.fs,r.sw,r.sh,r.rp,r.iso],
+  tail=[c&&c.sc,c&&c.N,c&&fx(c.acc,4),c&&c.H,c&&c.M,c&&c.F,c&&c.C,c&&c.B,c&&fx(c.mean,1),c&&fx(c.med,1),c&&fx(c.d,4),c&&fx(c.c,4),c&&c.ph[0],c&&c.ph[1],c&&c.ph[2],r.h],
+  sh=s=>[s[2]?'丸':'四角',s[7],s[8],s[9],s[10],jd(s)];
+  if(!r.st.length)A.push([...base,...Array(16).fill(''),...tail]);
+  for(let i=0;i+1<r.st.length;i+=2){const L=r.st[i],R=r.st[i+1];A.push([...base,L[0],L[5],L[6]==null?'':+(L[6]-L[5]).toFixed(1),L[12],...sh(L),...sh(R),...tail])}});
+ return A.map(r=>r.map(q).join(',')).join('\r\n')}
+function dl(name,txt){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+txt],{type:'text/csv;charset=utf-8'}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
+/* ---------- 参加者ID入力（年1-3・組A-D・番号1-40） ---------- */
+const CL=['A','B','C','D'];
+$('gr').innerHTML=[1,2,3].map(v=>`<option>${v}</option>`).join('');$('cl').innerHTML=CL.map(v=>`<option>${v}</option>`).join('');$('nu').innerHTML=[...Array(40)].map((_,i)=>`<option>${i+1}</option>`).join('');
+/* 系列順：通し番号(学年→組→番号, 0-479)を6人ずつのブロックに区切り、各ブロックに6通りを固定シードでランダムに1回ずつ割り当てる（組・奇偶などで分けても偏りにくい） */
+const ORDMAP=(()=>{const r=rng(777),o=[];for(let b=0;b<80;b++){const a=ORD.slice();for(let i=5;i>0;i--){const j=r()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}o.push(...a)}return o})();
+const ordFor=(g,c,n)=>ORDMAP[(g-1)*160+CL.indexOf(c)*40+n-1];
+function admin(){$('adm').style.display='block'}
+function createSession(id,g,c,n,runNo){
+ const key=runNo===1?id:`${id}#${runNo}`;
+ const baseOrder=ordFor(g,c,n),baseIndex=ORD.indexOf(baseOrder),order=ORD[(baseIndex+runNo-1)%ORD.length];
+ D.p[key]={pid:id,runNo,gr:g,cl:c,nu:n,o:order,tr:[]};cur=key;
+ if(!save()){delete D.p[key];cur=null;return false}
+ return true;
+}
+function newSession(){
+ const p=D.p[cur],id=p.pid||cur,g=p.gr,c=p.cl,n=p.nu;
+ let runNo=(p.runNo||1)+1,key;
+ while(D.p[key=`${id}#${runNo}`])runNo++;
+ if(!createSession(id,g,c,n,runNo)){alert('データを保存できません。ブラウザの設定を確認してください。');return}
+ wait('');
+}
+$('go').onclick=()=>{const g=+$('gr').value,c=$('cl').value,n=+$('nu').value,id=`${g}${c}-${String(n).padStart(2,'0')}`,m=$('am');m.textContent='';
+ let runNo=1,key=id;
+ while(D.p[key]&&done(key)>=3){runNo++;key=`${id}#${runNo}`}
+ if(D.p[key]){cur=key;wait('');return}
+ if(!createSession(id,g,c,n,runNo)){m.textContent='データを保存できません。ブラウザの設定を確認してください。';return}
+ wait('')};
+function exportCsv(){const d=new Date().toISOString().slice(0,19).replace(/[-:T]/g,''),p=D.p[cur],id=p.pid||cur;dl(`experiment_${id}_run${p.runNo||1}_${d}.csv`,csv(cur))}
+/* ---------- 起動 ---------- */
+/* 再読み込み時は必ず参加者選択画面から開始する */
+$('adm').style.display='block';
+$('ov').style.display='none';
+$('g').style.display='none';
+if(D.act){const p=D.p[D.act.pid];if(p)p.tr.push({n:D.act.n,s:p.o[D.act.n-1],at:p.tr.filter(x=>x.n===D.act.n).length+1,v:0,why:'再読み込み/中断',iso:D.act.iso,rp:RP,st:[],h:''});D.act=null;save();$('am').textContent='中断された試行を無効として記録しました。同じ学年・組・番号で再開してください。'}
+</script></body></html>
